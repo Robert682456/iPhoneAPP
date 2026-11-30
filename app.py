@@ -78,7 +78,13 @@ QQQM,QQQM納指100
 SGOV,SGOV美債
 00719B.TW,富邦美債1-3"""
 
-DEFAULT_LIST_INVENTORY = """0050.TW,元大台灣50"""
+DEFAULT_LIST_INVENTORY = """0050.TW,元大台灣50
+2812.TW,台中銀
+1101.TW,台泥
+2330.TW,台積電
+1415.HK,高偉電子
+2342.HK,京信通信
+1729.HK,匯聚科技"""
 
 def load_settings():
     if os.path.exists(SETTINGS_FILE):
