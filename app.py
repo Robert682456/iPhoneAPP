@@ -1320,10 +1320,56 @@ with tab_0050_bt:
                 df_summary = pd.DataFrame(summary_rows)
                 st.dataframe(df_summary, use_container_width=True, hide_index=True)
 
-                st.markdown("#### 📈 總資產成長曲線比較（單位：萬元）")
+                col_chart_h, col_chart_chk = st.columns([3, 2])
+                with col_chart_h:
+                    st.markdown("#### 📈 總資產成長曲線比較（單位：萬元）")
+                with col_chart_chk:
+                    show_bt_events = st.checkbox("📌 標註 2020～2026 重大市場事件", value=True, key="bt_show_events")
+
+                if show_bt_events:
+                    major_events = [
+                        ("2020-03-19", "2020/03 疫情股災", "#d32f2f"),
+                        ("2021-05-15", "2021/05 三級警戒", "#f57c00"),
+                        ("2022-02-24", "2022/02 俄烏/暴力升息", "#d32f2f"),
+                        ("2023-03-10", "2023/03 SVB倒閉", "#f57c00"),
+                        ("2023-11-13", "2023/11 AI突破起漲", "#2e7d32"),
+                        ("2024-08-05", "2024/08 日圓平倉重挫", "#d32f2f"),
+                        ("2025-04-07", "2025/04 川普對等關稅", "#d32f2f"),
+                        ("2025-06-18", "2025/06 0050 1拆4", "#1565c0"),
+                        ("2026-09-17", "2026/09 Fed重啟升息", "#f57c00"),
+                        ("2026-11-25", "2026/11 關稅+AI重挫", "#d32f2f"),
+                    ]
+                    visible_idx = 0
+                    for ev_str, ev_label, ev_color in major_events:
+                        ev_dt = datetime.strptime(ev_str, "%Y-%m-%d").date()
+                        if bt_start <= ev_dt <= bt_end:
+                            fig_bt.add_shape(
+                                type="line",
+                                x0=ev_str, x1=ev_str,
+                                y0=0, y1=1,
+                                yref="paper",
+                                line=dict(color=ev_color, width=1.2, dash="dot")
+                            )
+                            y_pos = 0.99 if (visible_idx % 2 == 0) else 0.72
+                            fig_bt.add_annotation(
+                                x=ev_str,
+                                y=y_pos,
+                                yref="paper",
+                                text=ev_label,
+                                showarrow=False,
+                                textangle=-90,
+                                xanchor="left",
+                                yanchor="top",
+                                font=dict(size=10, color=ev_color),
+                                bgcolor="rgba(255, 255, 255, 0.85)",
+                                bordercolor=ev_color,
+                                borderwidth=0.8
+                            )
+                            visible_idx += 1
+
                 fig_bt.update_layout(
-                    height=450,
-                    margin=dict(l=10, r=20, t=20, b=20),
+                    height=520,
+                    margin=dict(l=10, r=20, t=25, b=20),
                     yaxis_title="資產總值 (萬元)",
                     hovermode="x unified",
                     legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0)
