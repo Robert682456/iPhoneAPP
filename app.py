@@ -43,9 +43,9 @@ DEFAULT_LIST_1 = """0050.TW,元大台灣50
 1415.HK,高偉電子
 2342.HK,京信通信
 1729.HK,匯聚科技
-3209.TW,全科
-1711.TW,永光
-1802.TW,台玻
+VOO,VOO標普500
+QQQM,QQQM納指100
+SGOV,SGOV美債
 2408.TW,南亞科
 2371.TW,大同
 6505.TW,台塑化
@@ -78,13 +78,7 @@ QQQM,QQQM納指100
 SGOV,SGOV美債
 00719B.TW,富邦美債1-3"""
 
-DEFAULT_LIST_INVENTORY = """0050.TW,元大台灣50
-2812.TW,台中銀
-1101.TW,台泥
-2330.TW,台積電
-1415.HK,高偉電子
-2342.HK,京信通信
-1729.HK,匯聚科技"""
+DEFAULT_LIST_INVENTORY = """0050.TW,元大台灣50"""
 
 def load_settings():
     if os.path.exists(SETTINGS_FILE):
@@ -223,7 +217,7 @@ def build_morning_report(df_results, market_trend, group_name):
     today_str = now_tw.strftime("%Y-%m-%d")
     m_status = market_trend['status'] if market_trend else "維持觀察"
     m_advice = market_trend['advice'] if market_trend else "無大盤資料"
-    up_stocks = df_results[df_results['建議'].str.contains("買進|單筆買入|走勢向上|加碼|醞釀", na=False)] if not df_results.empty else pd.DataFrame()
+    up_stocks = df_results[df_results['建議'].str.contains("買進|單筆買回|走勢向上|加碼|醞釀", na=False)] if not df_results.empty else pd.DataFrame()
     items_text = [f"• {row['代碼']} {row['名稱']}: {row['建議']}" for _, row in up_stocks.head(6).iterrows()] if not up_stocks.empty else ["• 目前無多頭買進標的，多看少做。"]
     return f"🌅【雙指標系統 - 每日盤前早報】\n━━━━━━━━━━━━━━\n📅 日期：{today_str} (08:45 早報)\n📁 組合：{group_name}\n\n🧭 大盤資金水位：\n狀態：{m_status}\n指引：{m_advice}\n\n⭐ 盤前多方焦點標的：\n{chr(10).join(items_text)}\n━━━━━━━━━━━━━━\n💡 提醒：若有觸發日MACD金叉，系統將於盤中即時推播。"
 
@@ -231,10 +225,10 @@ def build_evening_report(df_results, group_name):
     now_tw = get_tw_now()
     today_str = now_tw.strftime("%Y-%m-%d")
     total_count = len(df_results)
-    buy_cnt = len(df_results[df_results['建議'].str.contains("買進|單筆買入|走勢向上|醞釀", na=False)]) if not df_results.empty else 0
+    buy_cnt = len(df_results[df_results['建議'].str.contains("買進|單筆買回|走勢向上|醞釀", na=False)]) if not df_results.empty else 0
     sell_cnt = len(df_results[df_results['建議'].str.contains("賣出|逃命", na=False)]) if not df_results.empty else 0
     hold_cnt = len(df_results[df_results['建議'].str.contains("續抱|核心", na=False)]) if not df_results.empty else 0
-    empty_cnt = len(df_results[df_results['建議'].str.contains("空手|假金叉|突破觀察", na=False)]) if not df_results.empty else 0
+    empty_cnt = len(df_results[df_results['建議'].str.contains("空手|空頭觀望|假金叉|突破觀察", na=False)]) if not df_results.empty else 0
     action_items = [f"• {row['代碼']} {row['名稱']}: {row['最新動態']} ({row['建議']})" for _, row in df_results.iterrows() if row['最新動態'] != "-"] if not df_results.empty else ["• 今日無新增交叉訊號。"]
     return f"🌆【雙指標系統 - 每日盤後總結】\n━━━━━━━━━━━━━━\n📅 日期：{today_str} (13:45 盤後)\n📁 組合：{group_name} (共 {total_count} 檔)\n\n📊 盤後狀態分佈：\n🟢 買進建倉/向上：{buy_cnt} 檔\n🟢 多頭持股續抱：{hold_cnt} 檔\n🔴 賣出/逃命防守：{sell_cnt} 檔\n⚪ 空手觀望：{empty_cnt} 檔\n\n⚡ 今日關鍵動態事件：\n{chr(10).join(action_items[:6])}\n━━━━━━━━━━━━━━\n📋 完整日誌可至『深度分析』匯出 CSV 進行盤後覆盤。"
 
@@ -253,8 +247,8 @@ def check_and_notify_signals(df_results, market_trend, group_name):
             item_cache = cache.get(ticker, {"last_rec": "", "last_gc_date": "", "last_div_date": "", "last_0050_buy_date": ""})
             prev_rec = item_cache.get("last_rec", "")
             
-            if "0050 單筆買入" in curr_rec and item_cache.get("last_0050_buy_date") != today_str:
-                if send_line_message(token, user_id, f"🎯【雙指標系統 - 0050 單筆買入提醒】\n標的：{ticker} {name}\n現價：{price_info}\n原因：{reason}\n時間：{now_time_str}")[0]:
+            if "0050 單筆買回" in curr_rec and item_cache.get("last_0050_buy_date") != today_str:
+                if send_line_message(token, user_id, f"🎯【雙指標系統 - 0050 週線單筆買回訊號】\n標的：{ticker} {name}\n現價：{price_info}\n原因：{reason}\n時間：{now_time_str}")[0]:
                     item_cache["last_0050_buy_date"] = today_str
             elif "買進" in curr_rec and "買進" not in prev_rec and "醞釀" not in curr_rec:
                 send_line_message(token, user_id, f"🟢【雙指標系統 - 買進警報】\n標的：{ticker} {name}\n現價：{price_info}\n原因：{reason}\n時間：{now_time_str}")
@@ -291,6 +285,43 @@ hide_st_style = """
 st.markdown(hide_st_style, unsafe_allow_html=True)
 
 # ==========================================
+# 🎯 0050 專屬週線雙重確認引擎（週 20MA + 週 MACD OSC）
+# ==========================================
+def evaluate_0050_weekly_signal(
+    c_close, c_open, c_ma20, c_osc, p_osc, c_dif, p_dif, was_holding=True, is_intraday_week=False
+):
+    dif_arrow = "↗" if c_dif > p_dif else "↘"
+    osc_arrow = "↗" if c_osc > p_osc else "↘"
+    tag = f"[週DIF:{c_dif:.2f}{dif_arrow} | 週OSC:{c_osc:.2f}{osc_arrow} | 週20MA:{c_ma20:.2f}]"
+    friday_note = "（本週尚未收盤，請以週五定盤為準）" if is_intraday_week else ""
+
+    is_above_ma20 = (c_close > c_ma20)
+    is_below_ma20 = (c_close < c_ma20)
+    is_osc_pos = (c_osc > 0)
+    is_osc_neg = (c_osc < 0)
+    is_red_k = (c_close >= c_open)
+    is_osc_turn_pos = (p_osc <= 0) and (c_osc > 0)
+    is_osc_strengthen = (c_osc > p_osc)
+
+    # 1. 持有狀態（庫存）
+    if was_holding:
+        if is_above_ma20 and is_osc_pos:
+            return "🟢 多頭續抱區 (0050週線)", f"{tag} 週K收在 20MA 之上且週 MACD 維持紅柱，安心續抱（每月定期定額不停扣）。{friday_note}"
+        elif is_below_ma20 and is_osc_neg:
+            return "🔴 賣出訊號 (0050週線雙重確認)", f"{tag} 【AND 雙重確認】週K實體收破 20MA 且週 MACD 綠柱(DIF<DEA)，次週一執行賣出至現金池（定期定額不停扣）！{friday_note}"
+        else:
+            return "🛡️ 假跌破/洗盤 (0050週線防禦)", f"{tag} 【過濾雜訊】僅符合單一條件，不動如山、忽略雜訊，不賣出避免被巴頭！{friday_note}"
+
+    # 2. 空手狀態（現金池待機 / 非庫存）
+    else:
+        if is_above_ma20 and (is_osc_turn_pos or (is_red_k and (is_osc_pos or is_osc_strengthen))):
+            return "🎯 0050 單筆買回 (週線動能轉正)", f"{tag} 【動能轉正】週K紅K站上 20MA 且週 OSC 翻紅/收斂轉強，次週一將現金池單筆買回 0050！{friday_note}"
+        elif is_below_ma20 and is_osc_neg:
+            return "⚪ 空頭觀望區 (0050週線)", f"{tag} 週K壓在 20MA 之下且週 MACD 綠柱延伸，現金池待機（僅靠每月定期定額低檔累積）。{friday_note}"
+        else:
+            return "🛡️ 假跌破/洗盤 (0050週線觀察)", f"{tag} 訊號尚未雙重確認（僅符合單一條件），現金池暫不動、持續觀察。{friday_note}"
+
+# ==========================================
 # 🎯 核心決策判斷引擎：MACD + 雙向洗盤防禦 + KD提前預警 + DIF 15%衰退停利
 # ==========================================
 def evaluate_strategy_signal(
@@ -301,12 +332,6 @@ def evaluate_strategy_signal(
     dif_tag = f"[DIF: {c_dif:.2f} {dif_arrow}]"
 
     if is_buy_and_hold:
-        if ticker == "0050.TW":
-            is_macd_golden_cross = (p_hist <= 0) and (c_hist > 0)
-            is_above_20ma = (curr_close > c_ma20)
-            if is_macd_golden_cross and is_above_20ma:
-                return "🎯 0050 單筆買入 (MACD金叉+站上月線)", f"{dif_tag} 【0050 單筆加碼】日 MACD 柱狀由綠翻紅（黃金交叉），且股價({curr_close:.2f})站上日 20MA({c_ma20:.2f})，符合單筆加碼條件！"
-            return "🔵 長期持有 (核心被動)", f"{dif_tag} 【免出場資產】定期定額續抱（目前 MACD柱={c_hist:.2f}、20MA={c_ma20:.2f}，未觸發單筆加碼條件）。"
         return "🔵 長期持有 (核心被動)", "【免出場資產】定期定額或逢低續抱，不受短期波動影響。"
 
     is_macd_bullish = (c_hist > 0)
@@ -410,6 +435,38 @@ def analyze_signals_comprehensive(watchlist, inventory_tickers=()):
             curr_close, prev_close = close_d.iloc[-1], close_d.iloc[-2]
             atr_pct = (atr14 / curr_close) * 100 if curr_close > 0 else 0
 
+            if ticker == "0050.TW":
+                df_w = yf.download(ticker, period="2y", interval="1wk", progress=False)
+                if not df_w.empty and len(df_w) >= 35:
+                    if isinstance(df_w.columns, pd.MultiIndex):
+                        df_w.columns = df_w.columns.get_level_values(0)
+                    df_w = df_w.dropna()
+                    w_close = df_w['Close']
+                    w_open = df_w['Open']
+                    w_ma20 = w_close.rolling(20).mean()
+                    w_dif = w_close.ewm(span=12, adjust=False).mean() - w_close.ewm(span=26, adjust=False).mean()
+                    w_dea = w_dif.ewm(span=9, adjust=False).mean()
+                    w_osc = w_dif - w_dea
+
+                    cw_close, cw_open, cw_ma20 = w_close.iloc[-1], w_open.iloc[-1], w_ma20.iloc[-1]
+                    cw_osc, pw_osc = w_osc.iloc[-1], w_osc.iloc[-2]
+                    cw_dif, pw_dif = w_dif.iloc[-1], w_dif.iloc[-2]
+
+                    change_pct = ((curr_close - prev_close) / prev_close) * 100
+                    price_display = f"🔺 {curr_close:.2f} (+{change_pct:.2f}%)" if change_pct > 0 else f"🔻 {curr_close:.2f} ({change_pct:.2f}%)" if change_pct < 0 else f"➖ {curr_close:.2f} (0.00%)"
+                    w_date_str = w_close.index[-1].strftime('%m/%d')
+                    actions = []
+                    if pw_osc <= 0 and cw_osc > 0: actions.append(f"週MACD剛金叉 ({w_date_str})")
+                    elif pw_osc >= 0 and cw_osc < 0: actions.append(f"週MACD剛死叉 ({w_date_str})")
+
+                    is_intraday_week = (get_tw_now().weekday() < 4)
+                    rec_text, detail_reason = evaluate_0050_weekly_signal(
+                        cw_close, cw_open, cw_ma20, cw_osc, pw_osc, cw_dif, pw_dif,
+                        was_holding=is_in_inventory, is_intraday_week=is_intraday_week
+                    )
+                    results.append({"代碼": ticker, "名稱": name, "持倉狀態": holding_status, "收盤價(漲跌)": price_display, "股性模式": "🏛️ 0050·週線雙確認", "股性類別": "穩健型", "建議": rec_text, "最新動態": " / ".join(actions) if actions else "-", "詳細判定原因": detail_reason, "Yahoo股市": f"https://finance.yahoo.com/quote/{ticker}"})
+                    continue
+
             is_buy_and_hold = (ticker in BUY_AND_HOLD_LIST) or ("美債" in name and "0-3" in name)
             if is_buy_and_hold:
                 stock_profile, stock_category = ("💰 核心·收息存債" if ("SGOV" in ticker or "債" in name) else "🏛️ 核心·指數複利"), "穩健型"
@@ -462,15 +519,15 @@ def analyze_signals_comprehensive(watchlist, inventory_tickers=()):
     df_results = pd.DataFrame(results)
     if not df_results.empty:
         def get_sort_rank(row):
-            if "0050 單筆買入" in row['建議']: return 0
+            if "0050 單筆買回" in row['建議']: return 0
             elif "買進" in row['建議'] and "醞釀" not in row['建議']: return 1
             elif "醞釀買進" in row['建議']: return 2
-            elif "續抱" in row['建議']: return 3
+            elif "續抱" in row['建議'] or "假跌破" in row['建議']: return 3
             elif "長期持有" in row['建議']: return 4
             elif "賣出" in row['建議']: return 5
             elif "假金叉" in row['建議'] or "假死叉" in row['建議']: return 6
             elif "突破觀察" in row['建議']: return 7
-            elif "空手" in row['建議']: return 8
+            elif "空手" in row['建議'] or "空頭觀望" in row['建議']: return 8
             else: return 9
         df_results['SortRank'] = df_results.apply(get_sort_rank, axis=1)
         df_results = df_results.sort_values(by=['SortRank', '代碼']).drop(columns=['SortRank']).reset_index(drop=True)
@@ -478,6 +535,52 @@ def analyze_signals_comprehensive(watchlist, inventory_tickers=()):
 
 @st.cache_data(ttl=300)
 def generate_historical_signals_table(ticker, name, start_date, end_date):
+    if ticker == "0050.TW":
+        fetch_start = start_date - timedelta(days=450)
+        fetch_end = end_date + timedelta(days=7)
+        df_w = yf.download(ticker, start=fetch_start.strftime('%Y-%m-%d'), end=fetch_end.strftime('%Y-%m-%d'), interval="1wk", progress=False)
+        if df_w.empty or len(df_w) < 35: return pd.DataFrame(), None
+        if isinstance(df_w.columns, pd.MultiIndex): df_w.columns = df_w.columns.get_level_values(0)
+        df_w = df_w.dropna()
+
+        close, open_p = df_w['Close'], df_w['Open']
+        ma20 = close.rolling(20).mean()
+        dif = close.ewm(span=12, adjust=False).mean() - close.ewm(span=26, adjust=False).mean()
+        dea = dif.ewm(span=9, adjust=False).mean()
+        osc = dif - dea
+
+        trading_dates_forward = [d_dt for d_dt in df_w.index if d_dt.date() <= end_date]
+        trading_dates_forward.sort()
+
+        sim_holding = True
+        all_computed_records = []
+        for dt in trading_dates_forward:
+            loc = df_w.index.get_loc(dt)
+            if loc < 30: continue
+            c_close, p_close, c_open = close.iloc[loc], close.iloc[loc - 1], open_p.iloc[loc]
+            c_ma20 = ma20.iloc[loc]
+            c_osc, p_osc = osc.iloc[loc], osc.iloc[loc - 1]
+            c_dif, p_dif = dif.iloc[loc], dif.iloc[loc - 1]
+
+            change_pct = ((c_close - p_close) / p_close) * 100
+            price_display = f"🔺 {c_close:.2f} (+{change_pct:.2f}%)" if change_pct > 0 else f"🔻 {c_close:.2f} ({change_pct:.2f}%)" if change_pct < 0 else f"➖ {c_close:.2f} (0.00%)"
+            date_str, date_short = dt.strftime('%Y/%m/%d'), dt.strftime('%m/%d')
+            actions = []
+            if p_osc <= 0 and c_osc > 0: actions.append(f"週MACD剛金叉 ({date_short})")
+            elif p_osc >= 0 and c_osc < 0: actions.append(f"週MACD剛死叉 ({date_short})")
+
+            rec_text, detail_reason = evaluate_0050_weekly_signal(
+                c_close, c_open, c_ma20, c_osc, p_osc, c_dif, p_dif, was_holding=sim_holding, is_intraday_week=False
+            )
+            if "單筆買回" in rec_text or "多頭續抱" in rec_text: sim_holding = True
+            elif "賣出訊號" in rec_text: sim_holding = False
+
+            if start_date <= dt.date() <= end_date:
+                all_computed_records.append({"日期": date_str + " (週)", "代碼": ticker, "名稱": name, "收盤價(漲跌)": price_display, "股性模式": "🏛️ 0050·週線雙確認", "建議": rec_text, "最新動態": " / ".join(actions) if actions else "-", "詳細判定原因": detail_reason})
+
+        all_computed_records.reverse()
+        return pd.DataFrame(all_computed_records), None
+
     BUY_AND_HOLD_LIST = {"SGOV", "BIL", "SHV", "00719B.TW", "0050.TW", "VOO", "QQQM", "SPY", "IVV"}
     fetch_start = start_date - timedelta(days=380)
     fetch_end = end_date + timedelta(days=2)
@@ -559,13 +662,13 @@ def generate_summary_insight(df_records, ticker, name, ma5_info=None):
     latest_row = df_records.iloc[0]
     latest_date, latest_rec, latest_reason, latest_profile = latest_row['日期'], latest_row['建議'], latest_row['詳細判定原因'], latest_row['股性模式']
     
-    if "0050 單筆買入" in latest_rec: trend_status, box_color, border_color = "🎯 0050 單筆買入時機（MACD金叉+站上月線）", "#e8f5e9", "#2e7d32"
+    if "0050 單筆買回" in latest_rec: trend_status, box_color, border_color = "🎯 0050 單筆買回訊號（次週一單筆買回）", "#e8f5e9", "#2e7d32"
     elif "買進" in latest_rec and "醞釀" not in latest_rec: trend_status, box_color, border_color = "🟢 多頭啟動（買進建倉）", "#e8f5e9", "#81c784"
     elif "醞釀買進" in latest_rec: trend_status, box_color, border_color = "💡 醞釀轉強（準備試單）", "#e8f5e9", "#81c784"
     elif "續抱" in latest_rec: trend_status, box_color, border_color = "🟢 多頭趨勢（持股續抱）", "#e8f5e9", "#81c784"
     elif "賣出" in latest_rec: trend_status, box_color, border_color = "🔴 空頭趨勢（停利/停損出清）", "#ffebee", "#ef9a9a"
     elif "突破觀察" in latest_rec: trend_status, box_color, border_color = "🟡 防假突破（等待站穩）", "#fff9c4", "#fbc02d"
-    elif "假金叉" in latest_rec or "假死叉" in latest_rec: trend_status, box_color, border_color = "⚠️ 趨勢防禦（洗盤防護中）", "#fff3e0", "#ffb74d"
+    elif "假金叉" in latest_rec or "假死叉" in latest_rec or "假跌破" in latest_rec: trend_status, box_color, border_color = "🛡️ 趨勢防禦（洗盤防護中）", "#fff3e0", "#ffb74d"
     else: trend_status, box_color, border_color = "⚪ 空頭架構（空手等待）", "#f5f5f5", "#e0e0e0"
 
     return "".join([
@@ -590,16 +693,16 @@ def style_dataframe(df):
         return ''
     def color_rec(val):
         if isinstance(val, str):
-            if '0050 單筆買入' in val: return 'color: #ffffff; font-weight: bold; background-color: #2e7d32;'
+            if '0050 單筆買回' in val: return 'color: #ffffff; font-weight: bold; background-color: #2e7d32;'
             elif '買進' in val and '醞釀' not in val: return 'color: #1b5e20; font-weight: bold; background-color: #a5d6a7;'
             elif '醞釀買進' in val: return 'color: #1b5e20; font-weight: bold; background-color: #c8e6c9;'
             elif '續抱' in val: return 'color: #1b5e20; font-weight: bold; background-color: #c8e6c9;'
             elif '賣出' in val: return 'color: #b71c1c; font-weight: bold; background-color: #ffcdd2;'
-            elif '假死叉' in val: return 'color: #1b5e20; font-weight: bold; background-color: #c8e6c9;'
+            elif '假死叉' in val or '假跌破' in val: return 'color: #1b5e20; font-weight: bold; background-color: #c8e6c9;'
             elif '假金叉' in val: return 'color: #e65100; font-weight: bold; background-color: #ffe0b2;'
             elif '突破觀察' in val: return 'color: #b78103; font-weight: bold; background-color: #fff9c4;'
             elif '長期持有' in val: return 'color: #0d47a1; font-weight: bold; background-color: #e3f2fd;'
-            elif '空手' in val: return 'color: #757575; font-weight: bold; background-color: #fafafa;'
+            elif '空手' in val or '空頭觀望' in val: return 'color: #757575; font-weight: bold; background-color: #fafafa;'
         return ''
     res = df.style
     if hasattr(res, "map"):
@@ -701,12 +804,12 @@ with tab_dashboard:
         st.subheader(f"📊 【{st.session_state.current_group_choice}】狀態總覽")
         filter_opt = st.radio("🔍 狀態篩選：", ["👀 顯示全部", "🟢 買進建倉(含預警)", "🟢 波段續抱", "🔵 長期持有", "🔴 賣出(空頭成型)", "⚠️ 假金叉/死叉防禦", "⚪ 空手觀望", "⚡ 剛發生交叉"], index=0, horizontal=True)
         filtered_df = display_df.copy()
-        if filter_opt == "🟢 買進建倉(含預警)": filtered_df = filtered_df[filtered_df['建議'].str.contains("買進|單筆買入", na=False)]
+        if filter_opt == "🟢 買進建倉(含預警)": filtered_df = filtered_df[filtered_df['建議'].str.contains("買進|單筆買回", na=False)]
         elif filter_opt == "🟢 波段續抱": filtered_df = filtered_df[filtered_df['建議'].str.contains("續抱", na=False)]
         elif filter_opt == "🔵 長期持有": filtered_df = filtered_df[filtered_df['建議'].str.contains("長期持有", na=False)]
         elif filter_opt == "🔴 賣出(空頭成型)": filtered_df = filtered_df[filtered_df['建議'].str.contains("賣出", na=False)]
-        elif filter_opt == "⚠️ 假金叉/死叉防禦": filtered_df = filtered_df[filtered_df['建議'].str.contains("假金叉|假死叉|突破觀察", na=False)]
-        elif filter_opt == "⚪ 空手觀望": filtered_df = filtered_df[filtered_df['建議'].str.contains("空手", na=False)]
+        elif filter_opt == "⚠️ 假金叉/死叉防禦": filtered_df = filtered_df[filtered_df['建議'].str.contains("假金叉|假死叉|假跌破|突破觀察", na=False)]
+        elif filter_opt == "⚪ 空手觀望": filtered_df = filtered_df[filtered_df['建議'].str.contains("空手|空頭觀望", na=False)]
         elif filter_opt == "⚡ 剛發生交叉": filtered_df = filtered_df[filtered_df['最新動態'] != "-"]
 
         if filtered_df.empty: st.info("無符合標的。")
@@ -826,9 +929,12 @@ with tab_rules:
     7. **🟡 單日假突破過濾 (2日確認法)**
        * **觸發條件**：雖然 MACD 翻紅且今日站上月線，但昨日收盤價卻在月線之下。
        * **動作**：避免單日誘多陷阱，需等待明日收盤再次確認，今日判定為「突破觀察」暫不買進。
-    8. **🎯 0050 單筆買入提醒 (單筆加碼)**
-       * **觸發條件**：`0050.TW` 維持「免出場長期持有」原則，當 **日 MACD 柱狀由綠翻紅（黃金交叉），且股價站上日 20MA (月線)** 時觸發。
-       * **動作**：標示為「🎯 0050 單筆買入 (MACD金叉+站上月線)」並發送 LINE 即時提醒，平時則維持「🔵 長期持有 (核心被動)」，絕不觸發賣出訊號。
+    8. **🏛️ 0050 專屬週線雙重確認策略（每週五收盤定盤後判讀）**
+       * **🟢 多頭續抱區**：週 K `收盤價 > 週20MA` 且 `週OSC > 0` → 安心續抱（定期定額不停扣）。
+       * **🛡️ 假跌破 / 洗盤**：只符合其中一項（`收盤價 > 週20MA 且 週OSC < 0` 或 `收盤價 < 週20MA 且 週OSC > 0`）→ 不動如山，忽略雜訊不賣出。
+       * **🔴 賣出訊號（AND 雙重確認）**：週 K `收盤價 < 週20MA` **且** `週OSC < 0` → 次週一賣出變現至現金池（定期定額不停扣）。
+       * **⚪ 空頭觀望區**：現金池待機中，週 K `收盤價 < 週20MA` 且 `週OSC < 0` → 維持現金池待機，靠定期定額低檔累積。
+       * **🎯 單筆買回訊號（動能轉正）**：現金池待機中，週 K 紅 K 站上 `週20MA` 且 `週OSC` 由負轉正（或 `週OSC > 前一週` 轉強）→ 次週一將現金池單筆買回 0050。
     9. **📦 庫存 & 👀 非庫存分流建議**
        * **📦 庫存（已持有）**：凡列入『⚙️ 自選股編輯 → 📦 庫存』的標的，系統一律以持股視角判斷，只給出 **波段續抱 / 震盪續抱 / 賣出 / 0050加碼** 等持股管理指令。
        * **👀 非庫存（空手）**：未在庫存清單中的標的，系統一律以空手視角判斷，只給出 **買進 / 醞釀買進 / 突破觀察 / 假金叉排除 / 空手觀望** 等進場篩選指令，避免對未持股發出賣出雜訊。
@@ -852,8 +958,8 @@ with tab_settings:
         if u_input3 != st.session_state.watchlist_3_text: st.session_state.watchlist_3_text = u_input3; save_settings()
 
     st.divider()
-    st.subheader("🎯 0050 單筆加碼提醒規則")
-    st.info("📌 目前觸發條件：**日 MACD 柱狀由綠翻紅（黃金交叉），且股價站上日 20MA (月線)**。觸發時將顯示『🎯 0050 單筆買入 (MACD金叉+站上月線)』並推播 LINE 提醒。")
+    st.subheader("🏛️ 0050 專屬週線雙重確認策略")
+    st.info("📌 `0050.TW` 已獨立採用 **週線（Weekly）週 20MA + 週 MACD (OSC)** 五狀態雙重確認規則（每週五定盤後判讀，平日盤中不動作）：在庫存清單中時判定【多頭續抱 / 假跌破洗盤 / 賣出訊號】；移出庫存清單（現金池待機）時判定【空頭觀望 / 單筆買回訊號】。")
 
     st.divider()
     st.subheader("🔔 LINE 即時通知與定時早晚報設定（已設為常開）")
@@ -908,8 +1014,8 @@ with tab_war_room:
             st.info("當前組合無庫存持股標的。")
         else:
             df_inv_sell = df_inv_all[df_inv_all['建議'].str.contains("賣出", na=False)].reset_index(drop=True)
-            df_inv_add = df_inv_all[df_inv_all['建議'].str.contains("單筆買入", na=False)].reset_index(drop=True)
-            df_inv_hold = df_inv_all[df_inv_all['建議'].str.contains("波段續抱|震盪續抱|長期持有", na=False)].reset_index(drop=True)
+            df_inv_add = df_inv_all[df_inv_all['建議'].str.contains("單筆買回", na=False)].reset_index(drop=True)
+            df_inv_hold = df_inv_all[df_inv_all['建議'].str.contains("波段續抱|震盪續抱|多頭續抱|假跌破|長期持有", na=False)].reset_index(drop=True)
 
             if not df_inv_sell.empty:
                 render_section_with_export(f"🔴 庫存出場警報（死叉 / 破線 / DIF反轉）：賣出停利停損 ({len(df_inv_sell)})", df_inv_sell, "庫存賣出")
@@ -928,9 +1034,9 @@ with tab_war_room:
             if df_non_inv_all.empty:
                 st.info("當前組合無非庫存標的。")
             else:
-                df_non_buy = df_non_inv_all[df_non_inv_all['建議'].str.contains("買進|單筆買入", na=False)].reset_index(drop=True)
-                df_non_fake = df_non_inv_all[df_non_inv_all['建議'].str.contains("假金叉排除|突破觀察", na=False)].reset_index(drop=True)
-                df_non_empty = df_non_inv_all[df_non_inv_all['建議'].str.contains("空頭格局|長期持有", na=False)].reset_index(drop=True)
+                df_non_buy = df_non_inv_all[df_non_inv_all['建議'].str.contains("買進|單筆買回", na=False)].reset_index(drop=True)
+                df_non_fake = df_non_inv_all[df_non_inv_all['建議'].str.contains("假金叉排除|突破觀察|假跌破", na=False)].reset_index(drop=True)
+                df_non_empty = df_non_inv_all[df_non_inv_all['建議'].str.contains("空頭格局|空頭觀望|長期持有", na=False)].reset_index(drop=True)
 
                 if not df_non_buy.empty:
                     render_section_with_export(f"🚀 非庫存買進機會（金叉站穩 / KD預警 / 0050加碼）：進場建倉 ({len(df_non_buy)})", df_non_buy, "非庫存買進")
