@@ -374,7 +374,7 @@ def evaluate_index_weekly_signal(
 # ==========================================
 def evaluate_strategy_signal(
     curr_close, prev_close, c_ma10, c_ma20, p_ma20, c_hist, c_dif, p_dif, c_k, c_d, p_k, p_d, is_buy_and_hold, was_holding=True,
-    ticker="", p_hist=0.0
+    ticker="", p_hist=0.0, atr_pct=2.0
 ):
     dif_arrow = "↗" if c_dif > p_dif else "↘"
     dif_tag = f"[DIF: {c_dif:.2f} {dif_arrow}]"
@@ -385,9 +385,17 @@ def evaluate_strategy_signal(
     is_macd_bullish = (c_hist > 0)
     is_macd_bearish = (c_hist < 0)
     is_above_20ma = (curr_close > c_ma20)
-    
+    is_red_or_flat = (curr_close >= prev_close)
+    is_ma20_rising = (c_ma20 >= p_ma20)
+
+    # 動態 ATR% 緩衝計算（優化 4）：穩健股 2.0%；高動能股(ATR≥3.5%) 採 0.5*ATR%（上限 4.0%）
+    sell_buffer_pct = min(4.0, max(2.0, atr_pct * 0.5)) if atr_pct >= 3.5 else 2.0
+    above_20ma_pct = ((curr_close - c_ma20) / c_ma20) * 100 if c_ma20 > 0 else 0.0
+    below_20ma_pct = ((c_ma20 - curr_close) / c_ma20) * 100 if c_ma20 > 0 else 0.0
+    is_deep_break_20ma = (below_20ma_pct > sell_buffer_pct)
+
     # 洗盤防禦濾網 (容忍1.5%刺穿，或當日收紅/平盤)
-    is_defending_10ma = (curr_close > c_ma10 * 0.985) or (curr_close >= prev_close)
+    is_defending_10ma = (curr_close > c_ma10 * 0.985) or is_red_or_flat
 
     # KD 提前預警條件
     is_kd_golden_cross = (p_k <= p_d) and (c_k > c_d)
@@ -398,34 +406,40 @@ def evaluate_strategy_signal(
     # A. 買進 / 續抱條件 (MACD 紅柱 且 在 20MA 之上)
     # ---------------------------------------------------------
     if is_macd_bullish and is_above_20ma:
-        if was_holding: 
-            # 💡 【修正：波段續抱中，若 DIF 衰退達 15%，提前賣出】
+        if was_holding:
+            # 波段續抱中，若 DIF 衰退達 15%，提前賣出
             if c_dif < (p_dif * 0.85) and p_dif > 0:
                 return "🔴 賣出 (DIF反轉向下)", f"{dif_tag} 雖然 MACD 仍為紅柱，但 DIF 已領先反轉向下且衰退達 15%，動能顯著轉弱，建議逢高賣出停利。"
             else:
-                return "🟢 波段續抱 (多頭格局)", f"{dif_tag} 日 MACD 維持紅柱且股價在 20MA({c_ma20:.2f}) 之上，安全抱牢。"
-        else: 
-            # 2日站穩防假突破
+                return "🟢 波段續抱 (多頭格局)", f"{dif_tag} 日 MACD 維持紅柱且股價在 20MA({c_ma20:.2f}) 之上，安全抱牢（動態破線緩衝 {sell_buffer_pct:.1f}%）。"
+        else:
+            # 優化 1：2日站穩 + 收紅/平盤 + (站上月線≥1% 或 月線上彎)
             if prev_close >= p_ma20:
-                return "🟢 買進 (MACD金叉+站穩月線)", f"{dif_tag} 日 MACD 翻紅且股價連續站穩 20MA({c_ma20:.2f})，多頭啟動，順勢買進。"
+                if not is_red_or_flat:
+                    return "🟡 突破觀察 (收黑不追高)", f"{dif_tag} 【防弱勢搶買】雖連 2 日在 20MA({c_ma20:.2f}) 之上，但當日收黑下跌，暫不進場，待收紅轉強再買！"
+                elif (above_20ma_pct >= 1.0) or is_ma20_rising:
+                    return "🟢 買進 (MACD金叉+收紅站穩月線)", f"{dif_tag} 日 MACD 紅柱、當日收紅/平盤且連續站穩 20MA({c_ma20:.2f}, +{above_20ma_pct:.1f}%)，順勢買進。"
+                else:
+                    return "🟡 突破觀察 (貼線未上彎)", f"{dif_tag} 【防貼線洗盤】僅微幅站上 20MA +{above_20ma_pct:.2f}% (<1%) 且月線尚未上彎，續觀察待表態。"
             else:
-                return "🟡 突破觀察 (待站穩月線)", f"{dif_tag} 【防假突破】MACD 剛翻紅且單日突破 20MA，需待明日確認站穩防假突破，暫不追高！"
+                return "🟡 突破觀察 (待站穩月線)", f"{dif_tag} 【防假突破】MACD 翻紅且單日突破 20MA({c_ma20:.2f})，需待明日收紅確認站穩，暫不追高！"
 
     # ---------------------------------------------------------
-    # B. 假金叉防禦 - 逃命波濾網 (MACD 紅柱，但股價被壓在 20MA 之下)
+    # B. MACD 仍紅柱，但股價落於 20MA 之下（優化 3 + 4：2日破線或動態深破確認）
     # ---------------------------------------------------------
     elif is_macd_bullish and not is_above_20ma:
-        if was_holding: 
-            # 底部試單保護
+        if was_holding:
             if prev_close >= p_ma20:
-                return "🔴 賣出 (跌破月線)", f"{dif_tag} 股價已實質跌破 20MA({c_ma20:.2f})，防守紀律賣出。"
-            else:
-                if is_defending_10ma:
-                    return "🟢 震盪續抱 (挑戰月線中)", f"{dif_tag} 底部試單部位，MACD 翻紅挑戰月線中，守穩 10MA({c_ma10:.2f}) 續抱。"
+                # 剛跌破 20MA 第 1 日
+                if is_deep_break_20ma:
+                    return "🔴 賣出 (深破月線)", f"{dif_tag} 【動態緩衝 {sell_buffer_pct:.1f}%】單日重挫收破 20MA({c_ma20:.2f}) 達 {below_20ma_pct:.2f}% (>{sell_buffer_pct:.1f}%)，果斷防守賣出。"
                 else:
-                    return "🔴 賣出 (跌破10MA防線)", f"{dif_tag} 底部試單失敗，跌破 10MA({c_ma10:.2f})，停損觀望。"
-        else: 
-            return "⚠️ 假金叉排除 (空手觀望)", f"{dif_tag} 【逃命波陷阱】日 MACD 雖收斂翻紅，但股價受制於下彎的 20MA({c_ma20:.2f}) 之下，判定為弱勢反彈，維持空手不接刀！"
+                    return "🛡️ 震盪續抱 (破月線第1日觀察)", f"{dif_tag} 【動態緩衝 {sell_buffer_pct:.1f}%】雖跌破 20MA({c_ma20:.2f}) {below_20ma_pct:.2f}% (≤{sell_buffer_pct:.1f}%)，但 MACD 仍紅柱且為第 1 日，暫不砍出避免洗盤，觀察明日是否站回！"
+            else:
+                # 已連續 2 日收破 20MA
+                return "🔴 賣出 (連2日破月線)", f"{dif_tag} 已連續 2 日收破 20MA({c_ma20:.2f})，確認轉弱，依防守紀律賣出。"
+        else:
+            return "⚠️ 假金叉排除 (空手觀望)", f"{dif_tag} 【逃命波陷阱】日 MACD 雖收斂翻紅，但股價受制於 20MA({c_ma20:.2f}) 之下，判定為弱勢反彈，維持空手不接刀！"
 
     # ---------------------------------------------------------
     # C. MACD 死叉 (綠柱) 處理與【提前預警】、【高檔洗盤防禦】
@@ -569,7 +583,7 @@ def analyze_signals_comprehensive(watchlist, inventory_tickers=()):
 
             rec_text, detail_reason = evaluate_strategy_signal(
                 curr_close, prev_close, curr_ma10_d, curr_ma20_d, prev_ma20_d, curr_hist_d, c_dif_d, p_dif_d, c_k, c_d, p_k, p_d,
-                is_buy_and_hold=False, was_holding=is_in_inventory, ticker=ticker, p_hist=prev_hist_d
+                is_buy_and_hold=False, was_holding=is_in_inventory, ticker=ticker, p_hist=prev_hist_d, atr_pct=atr_pct
             )
 
             results.append({"代碼": ticker, "名稱": name, "持倉狀態": holding_status, "收盤價(漲跌)": price_display, "股性模式": stock_profile, "股性類別": stock_category, "建議": rec_text, "最新動態": " / ".join(actions) if actions else "-", "詳細判定原因": detail_reason, "Yahoo股市": f"https://finance.yahoo.com/quote/{ticker}"})
@@ -707,7 +721,7 @@ def generate_historical_signals_table(ticker, name, start_date, end_date):
 
         rec_text, detail_reason = evaluate_strategy_signal(
             c_close, p_close, c_ma10, c_ma20, p_ma20, c_hist, c_dif, p_dif, c_k, c_d, p_k, p_d, is_buy_and_hold, was_holding=sim_holding,
-            ticker=ticker, p_hist=p_hist
+            ticker=ticker, p_hist=p_hist, atr_pct=atr_pct
         )
 
         if "買進" in rec_text or "續抱" in rec_text: sim_holding = True
@@ -1103,12 +1117,12 @@ with tab_rules:
     1. **💡 提前佈局法則 (KD 金叉預警)**
        * **觸發條件**：MACD 仍未金叉，但 **KD 於低檔發生黃金交叉，且股價站上 10MA**。
        * **動作**：動能收斂，隨時可能大爆發，提早 1~2 天啟動「小量買進試單」。
-    2. **🟢 買進 / 續抱法則**
-       * **觸發條件**：日 MACD 柱狀由綠翻紅（黃金交叉），**且** 股價站上日 20MA (月線)。
+    2. **🟢 買進 / 續抱法則（收紅＋緩衝濾網）**
+       * **觸發條件**：日 MACD 紅柱、連續 2 日站上日 20MA (月線)，**且當日須收紅/平盤**，並滿足 **「站上月線 ≥ 1%」或「月線上彎」**（保留水下反彈進場彈性，但排除黑 K 貼線弱勢買點）。
        * **動作**：多頭趨勢確立，果斷買進或安心續抱。
-    3. **🔴 賣出 / 出清法則**
-       * **觸發條件**：日 MACD 柱狀由紅翻綠（死亡交叉），**且** 股價跌破防守線。
-       * **動作**：動能實質轉空，果斷賣出停利/停損。
+    3. **🔴 賣出 / 出清法則（ATR% 動態緩衝＋連 2 日破線）**
+       * **動態緩衝**：穩健股（ATR < 3.5%）月線緩衝 **2%**；高動能股（ATR ≥ 3.5%）月線緩衝放寬至 **0.5 × ATR%（上限 4%）**。
+       * **觸發條件**：① 日 MACD 翻綠死叉且破線；② 日 MACD 仍紅柱但 **單日深破 20MA 超過動態緩衝**；③ **連續 2 日收破 20MA**。若 MACD 仍紅柱且僅於緩衝內微幅破線第 1 日，則列為「🛡️ 震盪續抱 (破月線第1日觀察)」，避免被洗盤雙巴。
     4. **⚠️ 假金叉排除濾網 (空方逃命波防禦)**
        * **觸發條件**：日 MACD 柱狀雖翻紅，**但股價被壓在 20MA (月線) 之下**。
        * **動作**：此為空頭排列下的弱勢反彈，維持空手觀望，堅決不接刀！
