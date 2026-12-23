@@ -59,8 +59,6 @@ SGOV,SGOV美債
 3376.TW,新日興
 2912.TW,統一超
 1216.TW,統一
-3209.TW,全科
-1711.TW,永光
 3406.TW,玉晶光"""
 
 DEFAULT_LIST_2 = """2330.TW,台積電
@@ -80,17 +78,7 @@ QQQM,QQQM納指100
 SGOV,SGOV美債
 00719B.TW,富邦美債1-3"""
 
-DEFAULT_LIST_INVENTORY = """
-0050.TW,元大台灣50
-2812.TW,台中銀
-1101.TW,台泥
-2330.TW,台積電
-6147.TWO,頎邦
-1216.TW,統一
-2454.TW,聯發科
-1415.HK,高偉電子
-2342.HK,京信通信
-1729.HK,匯聚科技"""
+DEFAULT_LIST_INVENTORY = """0050.TW,元大台灣50"""
 
 def load_settings():
     if os.path.exists(SETTINGS_FILE):
@@ -102,7 +90,10 @@ def load_settings():
                 if not data.get("line_user_id"):
                     data["line_user_id"] = DEFAULT_LINE_USER_ID
                 data.setdefault("watchlist_inventory", DEFAULT_LIST_INVENTORY)
-                data.setdefault("etf0050_pos_state", "📦 滿倉持有 (100%)")
+                pos_saved = data.get("etf0050_pos_state", "📦 滿倉持有 (100%)")
+                if pos_saved not in ("📦 滿倉持有 (100%)", "💵 空手待機 (0% 現金池)"):
+                    pos_saved = "💵 空手待機 (0% 現金池)" if "0%" in str(pos_saved) else "📦 滿倉持有 (100%)"
+                data["etf0050_pos_state"] = pos_saved
                 # 強制設為常開，避免舊設定檔殘留 False
                 data["enable_line_notify"] = True
                 data["enable_daily_reports"] = True
@@ -264,8 +255,8 @@ def check_and_notify_signals(df_results, market_trend, group_name):
             item_cache = cache.get(ticker, {"last_rec": "", "last_gc_date": "", "last_div_date": "", "last_0050_buy_date": ""})
             prev_rec = item_cache.get("last_rec", "")
             
-            if ("0050 單筆買回" in curr_rec or "0050 試單買回" in curr_rec or "0050 補滿" in curr_rec) and item_cache.get("last_0050_buy_date") != today_str:
-                if send_line_message(token, user_id, f"🎯【雙指標系統 - 0050 分批買回訊號】\n標的：{ticker} {name}\n訊號：{curr_rec}\n現價：{price_info}\n原因：{reason}\n時間：{now_time_str}")[0]:
+            if "0050 單筆買回" in curr_rec and item_cache.get("last_0050_buy_date") != today_str:
+                if send_line_message(token, user_id, f"🎯【雙指標系統 - 0050 週線單筆買回訊號】\n標的：{ticker} {name}\n訊號：{curr_rec}\n現價：{price_info}\n原因：{reason}\n時間：{now_time_str}")[0]:
                     item_cache["last_0050_buy_date"] = today_str
             elif "買進" in curr_rec and "買進" not in prev_rec and "醞釀" not in curr_rec:
                 send_line_message(token, user_id, f"🟢【雙指標系統 - 買進警報】\n標的：{ticker} {name}\n現價：{price_info}\n原因：{reason}\n時間：{now_time_str}")
@@ -305,14 +296,12 @@ st.markdown(hide_st_style, unsafe_allow_html=True)
 # 🎯 0050 專屬週線雙重確認引擎（週 20MA + 週 MACD OSC）
 # ==========================================
 def evaluate_0050_weekly_signal(
-    c_close, p_close, c_open, c_ma20, p_ma20, c_osc, p_osc, c_dif, p_dif, pos_state=1.0, is_intraday_week=False
+    c_close, p_close, c_open, c_ma20, p_ma20, c_osc, p_osc, c_dif, p_dif, was_holding=True, is_intraday_week=False
 ):
     """
-    建議三：50% 試單 + 50% 確認（搭配雙層防雙巴賣出濾網）
-    pos_state:
-      - 1.0: 滿倉持有 (100%)
-      - 0.5: 半倉試單中 (50%，等待週OSC翻紅補滿)
-      - 0.0: 空手現金池待機 (0%)
+    建議二：買賣雙端對稱濾網（實測 2020~2026 報酬風險比最佳）
+    - 賣出：週K < 週20MA 且 週OSC < 0，並滿足「深破 > 2%」或「連2週收破」
+    - 買回：週K > 週20MA 且 動能轉正/轉強，並滿足「站上 > 2%」或「連2週站上」
     """
     dif_arrow = "↗" if c_dif > p_dif else "↘"
     osc_arrow = "↗" if c_osc > p_osc else "↘"
@@ -324,51 +313,47 @@ def evaluate_0050_weekly_signal(
     is_osc_pos = (c_osc > 0)
     is_osc_neg = (c_osc < 0)
     is_red_k = (c_close >= c_open)
+    is_osc_turn_pos = (p_osc <= 0) and (c_osc > 0)
     is_osc_strengthen = (c_osc > p_osc)
 
-    # 雙層自適應防雙巴賣出濾網：破線超過 2% 立刻賣，或微幅破線連續 2 週確認才賣
+    # 賣出端雙層防雙巴濾網
     break_pct = ((c_ma20 - c_close) / c_ma20) * 100 if c_ma20 > 0 else 0.0
     is_deep_break = (c_close < c_ma20 * 0.98)
     was_prev_week_broken = (p_close < p_ma20) and (p_osc < 0)
 
-    # 1. 滿倉持有狀態 (100%)
-    if pos_state >= 1.0:
+    # 買回端對稱濾網（站上 > 2% 或 連續 2 週站上）
+    above_pct = ((c_close - c_ma20) / c_ma20) * 100 if c_ma20 > 0 else 0.0
+    is_strong_break = (c_close > c_ma20 * 1.02)
+    was_prev_week_above = (p_close > p_ma20)
+    momentum_ok = is_osc_turn_pos or (is_red_k and (is_osc_pos or is_osc_strengthen))
+
+    # 1. 持有狀態（滿倉 100%）
+    if was_holding:
         if is_above_ma20 and is_osc_pos:
             return "🟢 多頭續抱區 (0050週線)", f"{tag} 週K收在 20MA 之上且週 MACD 維持紅柱，安心續抱（每月定期定額不停扣）。{friday_note}"
         elif is_below_ma20 and is_osc_neg:
             if is_deep_break:
-                return "🔴 賣出訊號 (0050週線重挫破線)", f"{tag} 【雙層確認：深破2%】週K實體收破 20MA 達 {break_pct:.2f}% (>2%) 且週 MACD 綠柱，次週一執行賣出至現金池（定期定額不停扣）！{friday_note}"
+                return "🔴 賣出訊號 (0050週線重挫破線)", f"{tag} 【對稱防禦：深破2%】週K實體收破 20MA 達 {break_pct:.2f}% (>2%) 且週 MACD 綠柱，次週一執行賣出至現金池（定期定額不停扣）！{friday_note}"
             elif was_prev_week_broken:
-                return "🔴 賣出訊號 (0050週線連2週確認)", f"{tag} 【雙層確認：連2週破線】已連續 2 週收破 20MA 且週 MACD 維持綠柱，確認轉弱，次週一執行賣出至現金池（定期定額不停扣）！{friday_note}"
+                return "🔴 賣出訊號 (0050週線連2週確認)", f"{tag} 【對稱防禦：連2週破線】已連續 2 週收破 20MA 且週 MACD 維持綠柱，確認轉弱，次週一執行賣出至現金池（定期定額不停扣）！{friday_note}"
             else:
                 return "🛡️ 假跌破/洗盤 (0050微幅破線第1週)", f"{tag} 【雙層防禦緩衝】僅微幅跌破 20MA {break_pct:.2f}% (≤2%) 且為第 1 週，暫不賣出避免隔週雙巴，觀察下週是否站回！{friday_note}"
         else:
             return "🛡️ 假跌破/洗盤 (0050週線防禦)", f"{tag} 【過濾雜訊】僅符合單一條件，不動如山、忽略雜訊，不賣出避免被巴頭！{friday_note}"
 
-    # 2. 半倉試單狀態 (50% 試單中，待週OSC翻紅補滿)
-    elif pos_state >= 0.5:
-        if is_below_ma20 and is_osc_neg:
-            if is_deep_break:
-                return "🔴 賣出訊號 (0050試單停損-深破2%)", f"{tag} 【試單停損：深破2%】週K收破 20MA 達 {break_pct:.2f}% (>2%) 且週 MACD 綠柱，次週一將 50% 試單部位撤回現金池！{friday_note}"
-            elif was_prev_week_broken:
-                return "🔴 賣出訊號 (0050試單停損-連2週)", f"{tag} 【試單停損：連2週破線】已連續 2 週收破 20MA 且週 MACD 綠柱，次週一將 50% 試單部位撤回現金池！{friday_note}"
-            else:
-                return "🛡️ 假跌破/洗盤 (0050試單緩衝第1週)", f"{tag} 【試單防禦】微幅跌破 20MA {break_pct:.2f}% (≤2%) 第 1 週，暫留 50% 試單觀察下週是否站回。{friday_note}"
-        elif is_above_ma20 and is_osc_pos:
-            return "🎯 0050 補滿 50% (週線OSC翻紅確認)", f"{tag} 【第二批確認】週K站穩 20MA 且週 OSC 正式翻紅 (>0)，次週一將剩餘 50% 現金池全數補滿！{friday_note}"
-        else:
-            return "🟡 半倉續抱 50% (待週OSC翻紅補滿)", f"{tag} 目前持有 50% 試單部位，週 OSC 尚未翻紅，續抱觀察、待週 OSC > 0 再補滿剩餘 50%。{friday_note}"
-
-    # 3. 空手狀態 (0% 現金池待機)
+    # 2. 空手狀態（0% 現金池待機）
     else:
-        if is_above_ma20 and is_osc_pos:
-            return "🎯 0050 單筆買回 100% (週線確認)", f"{tag} 【一次到位】週K站上 20MA 且週 OSC 已直接翻紅 (>0)，次週一將現金池 100% 買回 0050！{friday_note}"
-        elif is_above_ma20 and is_red_k and is_osc_strengthen:
-            return "🟡 0050 試單買回 50% (週線轉強)", f"{tag} 【第一批試單】週K紅K站上 20MA 且週 OSC 綠柱收斂轉強，次週一先投入 50% 現金池試單（剩餘 50% 待週 OSC 翻紅補滿）！{friday_note}"
+        if is_above_ma20 and momentum_ok:
+            if is_strong_break:
+                return "🎯 0050 單筆買回 (週線強勢站上>2%)", f"{tag} 【對稱濾網：站上>2%】週K強勢站上 20MA 達 +{above_pct:.2f}% (>2%) 且週動能轉正/轉強，次週一將現金池 100% 單筆買回 0050！{friday_note}"
+            elif was_prev_week_above:
+                return "🎯 0050 單筆買回 (週線連2週站穩)", f"{tag} 【對稱濾網：連2週站上】已連續 2 週收在 20MA 之上且週動能轉正/轉強，確認突破有效，次週一將現金池 100% 單筆買回 0050！{friday_note}"
+            else:
+                return "🟡 突破觀察 (0050微幅站上第1週)", f"{tag} 【防假突破濾網】僅微幅站上 20MA +{above_pct:.2f}% (≤2%) 且為第 1 週，暫不追高避免假反彈雙巴，觀察下週是否連 2 週站穩！{friday_note}"
         elif is_below_ma20 and is_osc_neg:
             return "⚪ 空頭觀望區 (0050週線)", f"{tag} 週K壓在 20MA 之下且週 MACD 綠柱延伸，現金池待機（僅靠每月定期定額低檔累積）。{friday_note}"
         else:
-            return "🛡️ 假跌破/洗盤 (0050週線觀察)", f"{tag} 訊號尚未達試單條件，現金池暫不動、持續觀察。{friday_note}"
+            return "🛡️ 假跌破/洗盤 (0050週線觀察)", f"{tag} 訊號尚未達買回條件，現金池暫不動、持續觀察。{friday_note}"
 
 # ==========================================
 # 🎯 核心決策判斷引擎：MACD + 雙向洗盤防禦 + KD提前預警 + DIF 15%衰退停利
@@ -510,22 +495,15 @@ def analyze_signals_comprehensive(watchlist, inventory_tickers=(), etf0050_pos_s
                     if pw_osc <= 0 and cw_osc > 0: actions.append(f"週MACD剛金叉 ({w_date_str})")
                     elif pw_osc >= 0 and cw_osc < 0: actions.append(f"週MACD剛死叉 ({w_date_str})")
 
-                    if "100%" in etf0050_pos_state:
-                        pos_val = 1.0
-                        status_0050 = "📦 庫存"
-                    elif "50%" in etf0050_pos_state:
-                        pos_val = 0.5
-                        status_0050 = "📦 庫存"
-                    else:
-                        pos_val = 0.0
-                        status_0050 = "👀 非庫存"
+                    is_0050_holding = ("0%" not in etf0050_pos_state)
+                    status_0050 = "📦 庫存" if is_0050_holding else "👀 非庫存"
 
                     is_intraday_week = (get_tw_now().weekday() < 4)
                     rec_text, detail_reason = evaluate_0050_weekly_signal(
                         cw_close, pw_close, cw_open, cw_ma20, pw_ma20, cw_osc, pw_osc, cw_dif, pw_dif,
-                        pos_state=pos_val, is_intraday_week=is_intraday_week
+                        was_holding=is_0050_holding, is_intraday_week=is_intraday_week
                     )
-                    results.append({"代碼": ticker, "名稱": name, "持倉狀態": status_0050, "收盤價(漲跌)": price_display, "股性模式": "🏛️ 0050·週線分批(50/50)", "股性類別": "穩健型", "建議": rec_text, "最新動態": " / ".join(actions) if actions else "-", "詳細判定原因": detail_reason, "Yahoo股市": f"https://finance.yahoo.com/quote/{ticker}"})
+                    results.append({"代碼": ticker, "名稱": name, "持倉狀態": status_0050, "收盤價(漲跌)": price_display, "股性模式": "🏛️ 0050·週線對稱(2%/2週)", "股性類別": "穩健型", "建議": rec_text, "最新動態": " / ".join(actions) if actions else "-", "詳細判定原因": detail_reason, "Yahoo股市": f"https://finance.yahoo.com/quote/{ticker}"})
                     continue
 
             is_buy_and_hold = (ticker in BUY_AND_HOLD_LIST) or ("美債" in name and "0-3" in name)
@@ -613,7 +591,7 @@ def generate_historical_signals_table(ticker, name, start_date, end_date):
         trading_dates_forward = [d_dt for d_dt in df_w.index if d_dt.date() <= end_date]
         trading_dates_forward.sort()
 
-        sim_pos = 1.0
+        sim_holding = True
         all_computed_records = []
         for dt in trading_dates_forward:
             loc = df_w.index.get_loc(dt)
@@ -631,17 +609,15 @@ def generate_historical_signals_table(ticker, name, start_date, end_date):
             elif p_osc >= 0 and c_osc < 0: actions.append(f"週MACD剛死叉 ({date_short})")
 
             rec_text, detail_reason = evaluate_0050_weekly_signal(
-                c_close, p_close, c_open, c_ma20, p_ma20, c_osc, p_osc, c_dif, p_dif, pos_state=sim_pos, is_intraday_week=False
+                c_close, p_close, c_open, c_ma20, p_ma20, c_osc, p_osc, c_dif, p_dif, was_holding=sim_holding, is_intraday_week=False
             )
-            if "單筆買回 100%" in rec_text or "補滿 50%" in rec_text or "多頭續抱" in rec_text:
-                sim_pos = 1.0
-            elif "試單買回 50%" in rec_text or "半倉續抱" in rec_text:
-                sim_pos = 0.5
+            if "單筆買回" in rec_text or "多頭續抱" in rec_text:
+                sim_holding = True
             elif "賣出訊號" in rec_text:
-                sim_pos = 0.0
+                sim_holding = False
 
             if start_date <= dt.date() <= end_date:
-                all_computed_records.append({"日期": date_str + " (週)", "代碼": ticker, "名稱": name, "收盤價(漲跌)": price_display, "股性模式": "🏛️ 0050·週線分批(50/50)", "建議": rec_text, "最新動態": " / ".join(actions) if actions else "-", "詳細判定原因": detail_reason})
+                all_computed_records.append({"日期": date_str + " (週)", "代碼": ticker, "名稱": name, "收盤價(漲跌)": price_display, "股性模式": "🏛️ 0050·週線對稱(2%/2週)", "建議": rec_text, "最新動態": " / ".join(actions) if actions else "-", "詳細判定原因": detail_reason})
 
         all_computed_records.reverse()
         return pd.DataFrame(all_computed_records), None
@@ -1120,8 +1096,7 @@ with tab_rules:
        * **🛡️ 假跌破 / 洗盤**：只符合其中一項（`收盤價 > 週20MA 且 週OSC < 0` 或 `收盤價 < 週20MA 且 週OSC > 0`）→ 不動如山，忽略雜訊不賣出。
        * **🔴 賣出訊號（AND 雙重確認＋雙層防雙巴）**：週 K `收盤價 < 週20MA` **且** `週OSC < 0`，並滿足 **「跌破週20MA 超過 2%」** 或 **「連續 2 週收破確認」** → 次週一賣出變現至現金池（定期定額不停扣）；若僅微幅跌破 ≤ 2% 且為第 1 週，則先列為假跌破緩衝觀察，避免隔週雙巴。
        * **⚪ 空頭觀望區**：現金池待機中，週 K `收盤價 < 週20MA` 且 `週OSC < 0` → 維持現金池待機，靠定期定額低檔累積。
-       * **🟡 分批買回第一批（50% 試單）**：現金池待機中，週 K 紅 K 站上 `週20MA` 且 `週OSC` 綠柱收斂轉強 → 次週一先投入 **50%** 現金池試單（假突破風險減半）。
-       * **🎯 分批買回第二批（50% 補滿／100% 確認）**：週 K 站上 `週20MA` 且 `週OSC` 正式翻紅（`> 0`）→ 次週一將剩餘 **50%**（或空手時 **100%**）全數買回補滿。
+       * **🎯 單筆買回訊號（建議二：對稱 2% 或連 2 週濾網）**：現金池待機中，週 K 站上 `週20MA` 且動能轉正／轉強，並滿足 **「強勢站上週20MA 超過 2%」** 或 **「連續 2 週收在週20MA 之上」** → 次週一將現金池 **100%** 單筆買回 0050；若僅微幅站上 ≤ 2% 且為第 1 週，則先列為「🟡 突破觀察」，過濾貼線假反彈。
     9. **📦 庫存 & 👀 非庫存分流建議**
        * **📦 庫存（已持有）**：凡列入『⚙️ 自選股編輯 → 📦 庫存』的標的，系統一律以持股視角判斷，只給出 **波段續抱 / 震盪續抱 / 賣出 / 0050加碼** 等持股管理指令。
        * **👀 非庫存（空手）**：未在庫存清單中的標的，系統一律以空手視角判斷，只給出 **買進 / 醞釀買進 / 突破觀察 / 假金叉排除 / 空手觀望** 等進場篩選指令，避免對未持股發出賣出雜訊。
@@ -1145,11 +1120,11 @@ with tab_settings:
         if u_input3 != st.session_state.watchlist_3_text: st.session_state.watchlist_3_text = u_input3; save_settings()
 
     st.divider()
-    st.subheader("🏛️ 0050 專屬週線策略（建議三：50% 試單＋50% 確認）")
-    st.info("📌 `0050.TW` 採用 **週線（Weekly）雙層防雙巴賣出（深破 > 2% 或連 2 週收破）** 搭配 **分批買回（紅 K 站上週 20MA + OSC 轉強先買 50%，週 OSC > 0 再補滿剩餘 50%）**。請依您目前實際持有狀態切換下方選項：")
+    st.subheader("🏛️ 0050 專屬週線策略（建議二：站上 2% 或連 2 週對稱濾網）")
+    st.info("📌 `0050.TW` 採用實測報酬風險比最佳的 **雙端對稱濾網**：賣出須「週K < 週20MA 且 週OSC < 0」並滿足「深破 > 2% 或連 2 週收破」；買回須「週K > 週20MA 且動能轉正/轉強」並滿足「站上 > 2% 或連 2 週站上」。請依目前實際部位切換下方狀態：")
     st.radio(
-        "🎯 0050 目前部位狀態（決定系統監控賣出、補滿或試單）：",
-        ["📦 滿倉持有 (100%)", "🟡 已試單半倉 (50% 試單中，待補滿)", "💵 空手待機 (0% 現金池)"],
+        "🎯 0050 目前部位狀態（決定系統監控賣出或單筆買回）：",
+        ["📦 滿倉持有 (100%)", "💵 空手待機 (0% 現金池)"],
         key="etf0050_pos_state_input",
         horizontal=True,
         on_change=update_other_inputs
@@ -1215,7 +1190,7 @@ with tab_war_room:
                 render_section_with_export(f"🔴 庫存出場警報（死叉 / 破線 / DIF反轉）：賣出停利停損 ({len(df_inv_sell)})", df_inv_sell, "庫存賣出")
                 st.dataframe(style_dataframe(df_inv_sell.drop(columns=['股性類別'])), use_container_width=True)
             if not df_inv_add.empty:
-                render_section_with_export(f"🎯 庫存補滿加碼（0050 週線OSC翻紅確認補滿50%）：加碼機會 ({len(df_inv_add)})", df_inv_add, "庫存加碼")
+                render_section_with_export(f"🎯 庫存單筆加碼（0050 週線對稱買回）：加碼機會 ({len(df_inv_add)})", df_inv_add, "庫存加碼")
                 st.dataframe(style_dataframe(df_inv_add.drop(columns=['股性類別'])), use_container_width=True)
             if not df_inv_hold.empty:
                 render_section_with_export(f"🟢 庫存安全續抱（多頭續抱 / 假死叉防禦 / 核心被動）：安心續抱 ({len(df_inv_hold)})", df_inv_hold, "庫存續抱")
