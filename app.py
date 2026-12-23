@@ -425,7 +425,7 @@ def evaluate_strategy_signal(
                 return "🟡 突破觀察 (待站穩月線)", f"{dif_tag} 【防假突破】MACD 翻紅且單日突破 20MA({c_ma20:.2f})，需待明日收紅確認站穩，暫不追高！"
 
     # ---------------------------------------------------------
-    # B. MACD 仍紅柱，但股價落於 20MA 之下（優化 3 + 4：2日破線或動態深破確認）
+    # B. MACD 仍紅柱，但股價落於 20MA 之下（優化 3 + 4 + 方案B底部試單保護）
     # ---------------------------------------------------------
     elif is_macd_bullish and not is_above_20ma:
         if was_holding:
@@ -436,19 +436,26 @@ def evaluate_strategy_signal(
                 else:
                     return "🛡️ 震盪續抱 (破月線第1日觀察)", f"{dif_tag} 【動態緩衝 {sell_buffer_pct:.1f}%】雖跌破 20MA({c_ma20:.2f}) {below_20ma_pct:.2f}% (≤{sell_buffer_pct:.1f}%)，但 MACD 仍紅柱且為第 1 日，暫不砍出避免洗盤，觀察明日是否站回！"
             else:
+                # 方案 B：底部試單挑戰月線保護（10MA < 股價 < 20MA，且收紅或 DIF 向上）
+                if is_above_10ma and (c_ma10 < c_ma20) and (is_red_or_flat or c_dif > p_dif):
+                    return "🟢 震盪續抱 (底部試單挑戰月線)", f"{dif_tag} 【底部試單保護】MACD 已翻紅、股價守穩 10MA({c_ma10:.2f}) 持續挑戰 20MA({c_ma20:.2f})，續抱觀察。"
                 # 已連續 2 日收破 20MA
                 return "🔴 賣出 (連2日破月線)", f"{dif_tag} 已連續 2 日收破 20MA({c_ma20:.2f})，確認轉弱，依防守紀律賣出。"
         else:
             return "⚠️ 假金叉排除 (空手觀望)", f"{dif_tag} 【逃命波陷阱】日 MACD 雖收斂翻紅，但股價受制於 20MA({c_ma20:.2f}) 之下，判定為弱勢反彈，維持空手不接刀！"
 
     # ---------------------------------------------------------
-    # C. MACD 死叉 (綠柱) 處理與【提前預警】、【高檔洗盤防禦】
+    # C. MACD 死叉 (綠柱) 處理與【提前預警】、【高檔洗盤防禦】、【底部試單保護】
     # ---------------------------------------------------------
     elif is_macd_bearish:
         if was_holding:
             if is_above_20ma and is_defending_10ma:
                 return "🟢 震盪續抱 (假死叉防禦)", f"{dif_tag} 【洗盤防禦】MACD 雖翻綠，但當日未實質破線或呈上漲態勢，判定為高檔震盪洗盤，堅定抱牢！"
+            elif (prev_close < p_ma20) and is_above_10ma and (is_red_or_flat or c_dif > p_dif):
+                return "🟢 震盪續抱 (底部試單守10MA)", f"{dif_tag} 【底部試單保護】試單部位守穩 10MA({c_ma10:.2f}) 且動能收斂轉強，續抱挑戰月線，跌破 10MA 再停損！"
             else:
+                if prev_close < p_ma20 and not is_above_10ma:
+                    return "🔴 賣出 (底部試單跌破10MA)", f"{dif_tag} 底部試單跌破 10MA({c_ma10:.2f}) 防守線，依紀律停損退場。"
                 return "🔴 賣出 (MACD死叉+破線)", f"{dif_tag} MACD 死叉且股價實質跌破防守均線，動能轉空，果斷賣出停利/停損。"
         else:
             if is_kd_golden_cross and is_kd_low_zone and is_above_10ma:
@@ -1114,9 +1121,9 @@ with tab_rules:
 
     ### 🧭 詳細交易法則
     
-    1. **💡 提前佈局法則 (KD 金叉預警)**
+    1. **💡 提前佈局法則 (KD 金叉預警＋10MA 底部試單保護)**
        * **觸發條件**：MACD 仍未金叉，但 **KD 於低檔發生黃金交叉，且股價站上 10MA**。
-       * **動作**：動能收斂，隨時可能大爆發，提早 1~2 天啟動「小量買進試單」。
+       * **動作**：提早 1~2 天啟動「小量買進試單」；進場後只要 **守穩 10MA 且當日收紅或 DIF 向上**，即維持「🟢 震盪續抱 (底部試單守10MA)」挑戰月線，直到跌破 10MA 才觸發停損。
     2. **🟢 買進 / 續抱法則（收紅＋緩衝濾網）**
        * **觸發條件**：日 MACD 紅柱、連續 2 日站上日 20MA (月線)，**且當日須收紅/平盤**，並滿足 **「站上月線 ≥ 1%」或「月線上彎」**（保留水下反彈進場彈性，但排除黑 K 貼線弱勢買點）。
        * **動作**：多頭趨勢確立，果斷買進或安心續抱。
